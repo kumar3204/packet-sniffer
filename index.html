@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Packet Sniffer — Advanced Dashboard v4.0</title>
+<link rel="stylesheet" href="/static/style.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="scanlines" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-dot" id="statusDot"></span>
+    <span class="brand-name">PACKET<span class="accent">SNIFFER</span></span>
+    <span class="brand-sub">ADVANCED NETWORK ANALYSER · v4.0</span>
+  </div>
+  <div class="toolbar">
+    <div class="field-group">
+      <label class="field-label">INTERFACE</label>
+      <select id="ifaceSelect" class="mono-select">
+        <option value="">Auto-detect</option>
+        {% for i in interfaces %}<option value="{{i}}">{{i}}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field-group">
+      <label class="field-label">FILTER</label>
+      <select id="protoFilter" class="mono-select">
+        <option value="ALL">ALL</option>
+        <option value="TCP">TCP</option><option value="UDP">UDP</option>
+        <option value="ICMP">ICMP</option><option value="DNS">DNS</option>
+        <option value="HTTP">HTTP</option><option value="HTTPS">HTTPS</option>
+      </select>
+    </div>
+    <button class="btn btn-start" id="btnStart" onclick="startCapture()">▶ START</button>
+    <button class="btn btn-stop"  id="btnStop"  onclick="stopCapture()" disabled>■ STOP</button>
+    <button class="btn btn-clear" onclick="clearPackets()">⌫ CLEAR</button>
+  </div>
+</header>
+
+<section class="stats-row">
+  <div class="stat-card"><span class="stat-label">TOTAL</span><span class="stat-val" id="s-total">0</span></div>
+  <div class="stat-card proto-tcp"><span class="stat-label">TCP</span><span class="stat-val" id="s-TCP">0</span></div>
+  <div class="stat-card proto-udp"><span class="stat-label">UDP</span><span class="stat-val" id="s-UDP">0</span></div>
+  <div class="stat-card proto-icmp"><span class="stat-label">ICMP</span><span class="stat-val" id="s-ICMP">0</span></div>
+  <div class="stat-card proto-dns"><span class="stat-label">DNS</span><span class="stat-val" id="s-DNS">0</span></div>
+  <div class="stat-card proto-http"><span class="stat-label">HTTP</span><span class="stat-val" id="s-HTTP">0</span></div>
+  <div class="stat-card proto-https"><span class="stat-label">HTTPS</span><span class="stat-val" id="s-HTTPS">0</span></div>
+  <div class="stat-card threat-card"><span class="stat-label">🚨 THREATS</span><span class="stat-val red" id="s-threats">0</span></div>
+  <div class="stat-card ai-card"><span class="stat-label">🤖 AI SCORE</span><span class="stat-val amber" id="s-ai">0</span></div>
+</section>
+
+<nav class="tab-nav">
+  <button class="tab-btn active" onclick="switchTab('packets',this)">📡 LIVE PACKETS</button>
+  <button class="tab-btn" onclick="switchTab('threats',this)">🚨 THREATS</button>
+  <button class="tab-btn" onclick="switchTab('graph',this)">📊 GRAPHS</button>
+  <button class="tab-btn" onclick="switchTab('payload',this)">🔍 PAYLOAD</button>
+  <button class="tab-btn" onclick="switchTab('geomap',this)">🗺️ GEO MAP</button>
+  <button class="tab-btn" onclick="switchTab('ai',this)">🤖 AI ANALYSIS</button>
+</nav>
+
+<!-- LIVE PACKETS -->
+<div class="tab-content active" id="tab-packets">
+  <div class="main-grid">
+    <section class="panel table-panel">
+      <div class="panel-header">
+        <span class="panel-title">LIVE PACKET STREAM</span>
+        <div class="panel-actions">
+          <label class="toggle-label"><input type="checkbox" id="autoScroll" checked/><span>Auto-scroll</span></label>
+          <input class="search-box" id="searchBox" placeholder="Search IP / port / protocol…" oninput="filterTable()"/>
+          <a class="btn btn-export" href="/api/export/csv" download>↓ CSV</a>
+          <a class="btn btn-export" href="/api/export/pcap" download>↓ PCAP</a>
+        </div>
+      </div>
+      <div class="table-scroll" id="tableScroll">
+        <table><thead><tr>
+          <th>#</th><th>TIME</th><th>PROTO</th><th>SOURCE IP</th>
+          <th>SRC PORT</th><th>DEST IP</th><th>DST PORT</th>
+          <th>SIZE</th><th>AI</th><th>THREAT</th><th>INFO</th>
+        </tr></thead><tbody id="packetBody"></tbody></table>
+        <div id="emptyState" class="empty-state">
+          <div class="empty-icon">⬡</div>
+          <p>No packets yet. Press <strong>START</strong>.</p>
+        </div>
+      </div>
+    </section>
+    <aside class="side-panels">
+      <div class="panel mini-panel">
+        <div class="panel-header"><span class="panel-title">PROTOCOL DISTRIBUTION</span></div>
+        <div class="proto-dist" id="protoDist"><div class="dist-empty">Awaiting…</div></div>
+      </div>
+      <div class="panel mini-panel">
+        <div class="panel-header"><span class="panel-title">PACKET DETAIL</span></div>
+        <div class="detail-body" id="detailBody"><p class="detail-hint">Click any row.</p></div>
+      </div>
+      <div class="panel mini-panel log-panel">
+        <div class="panel-header"><span class="panel-title">STATUS LOG</span></div>
+        <div class="log-body" id="logBody"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- THREATS -->
+<div class="tab-content" id="tab-threats">
+  <div class="threat-layout">
+    <div class="threat-stats-row">
+      <div class="threat-stat-card critical"><div class="ts-label">CRITICAL</div><div class="ts-val" id="t-CRITICAL">0</div></div>
+      <div class="threat-stat-card high"><div class="ts-label">HIGH</div><div class="ts-val" id="t-HIGH">0</div></div>
+      <div class="threat-stat-card medium"><div class="ts-label">MEDIUM</div><div class="ts-val" id="t-MEDIUM">0</div></div>
+      <div class="threat-stat-card low"><div class="ts-label">LOW</div><div class="ts-val" id="t-LOW">0</div></div>
+    </div>
+    <div class="panel threat-panel">
+      <div class="panel-header">
+        <span class="panel-title">🚨 LIVE THREAT ALERTS</span>
+        <button class="btn btn-clear" onclick="clearThreats()" style="font-size:10px;padding:3px 8px">Clear</button>
+      </div>
+      <div class="threat-list" id="threatList"><div class="no-threats">✅ No threats detected.</div></div>
+    </div>
+    <div class="panel threat-info-panel">
+      <div class="panel-header"><span class="panel-title">THREAT TYPES</span></div>
+      <div class="threat-types" id="threatTypes"></div>
+    </div>
+  </div>
+</div>
+
+<!-- GRAPHS -->
+<div class="tab-content" id="tab-graph">
+  <div class="graph-layout">
+    <div class="panel graph-panel">
+      <div class="panel-header"><span class="panel-title">📊 PACKETS/SECOND</span></div>
+      <div class="chart-wrap"><canvas id="rateChart"></canvas></div>
+    </div>
+    <div class="panel graph-panel">
+      <div class="panel-header"><span class="panel-title">🥧 PROTOCOL PIE</span></div>
+      <div class="chart-wrap"><canvas id="protoChart"></canvas></div>
+    </div>
+    <div class="panel graph-panel full-width">
+      <div class="panel-header"><span class="panel-title">📈 CUMULATIVE PACKETS</span></div>
+      <div class="chart-wrap"><canvas id="totalChart"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<!-- PAYLOAD -->
+<div class="tab-content" id="tab-payload">
+  <div class="payload-layout">
+    <div class="panel payload-list-panel">
+      <div class="panel-header"><span class="panel-title">🔍 PACKETS WITH PAYLOAD</span></div>
+      <div class="payload-list" id="payloadList"><div class="no-payload">No payloads yet.</div></div>
+    </div>
+    <div class="panel payload-detail-panel">
+      <div class="panel-header"><span class="panel-title">RAW DATA INSPECTOR</span></div>
+      <div class="payload-detail" id="payloadDetail"><div class="payload-hint">← Select a packet</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- GEO MAP -->
+<div class="tab-content" id="tab-geomap">
+  <div class="map-layout">
+    <div class="panel map-panel">
+      <div class="panel-header">
+        <span class="panel-title">🗺️ LIVE GEO IP MAP</span>
+        <span class="panel-title" style="color:var(--text3);font-size:9px">External IPs auto-located in real time</span>
+      </div>
+      <div class="map-wrap">
+        <svg id="worldMap" viewBox="0 0 1000 500" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="map-dots" id="mapDots"></div>
+      </div>
+    </div>
+    <div class="panel geo-list-panel">
+      <div class="panel-header"><span class="panel-title">IP LOCATIONS</span></div>
+      <div class="geo-list" id="geoList"><div class="no-geo">No external IPs located yet.</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- AI ANALYSIS -->
+<div class="tab-content" id="tab-ai">
+  <div class="ai-layout">
+    <div class="ai-stats-row">
+      <div class="ai-stat-card"><div class="ai-stat-label">AI ALERTS</div><div class="ai-stat-val" id="ai-total">0</div></div>
+      <div class="ai-stat-card"><div class="ai-stat-label">AVG SCORE</div><div class="ai-stat-val amber" id="ai-avg">0</div></div>
+      <div class="ai-stat-card"><div class="ai-stat-label">MAX SCORE</div><div class="ai-stat-val red" id="ai-max">0</div></div>
+      <div class="ai-stat-card"><div class="ai-stat-label">MODEL</div><div class="ai-stat-val green" style="font-size:12px">ANOMALY</div></div>
+    </div>
+    <div class="panel ai-alerts-panel">
+      <div class="panel-header">
+        <span class="panel-title">🤖 AI THREAT ANALYSIS — Statistical Anomaly Detection</span>
+      </div>
+      <div class="ai-alerts-list" id="aiAlertsList"><div class="no-ai">AI monitoring active. Suspicious packets will appear here.</div></div>
+    </div>
+    <div class="panel ai-info-panel">
+      <div class="panel-header"><span class="panel-title">HOW AI WORKS</span></div>
+      <div class="ai-info-body">
+        <div class="ai-info-item"><span class="ai-info-icon">📦</span><div><div class="ai-info-title">Packet Size Anomaly</div><div class="ai-info-desc">Detects packets deviating >3σ from baseline size using Z-score analysis</div></div></div>
+        <div class="ai-info-item"><span class="ai-info-icon">⏱️</span><div><div class="ai-info-title">Timing Analysis</div><div class="ai-info-desc">Monitors inter-arrival times — ultra-fast packets indicate automated flooding</div></div></div>
+        <div class="ai-info-item"><span class="ai-info-icon">🔢</span><div><div class="ai-info-title">Port Entropy</div><div class="ai-info-desc">Shannon entropy of destination ports — high entropy = port scanning behaviour</div></div></div>
+        <div class="ai-info-item"><span class="ai-info-icon">🌍</span><div><div class="ai-info-title">Geo Risk Scoring</div><div class="ai-info-desc">Trusted ISPs (Google, Amazon, Cloudflare) lower score; unknown orgs raise it</div></div></div>
+        <div class="ai-info-item"><span class="ai-info-icon">📊</span><div><div class="ai-info-title">Score 0-100</div><div class="ai-info-desc">0-30: Normal &nbsp;|&nbsp; 31-60: Suspicious &nbsp;|&nbsp; 61-100: Threat</div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <span id="footerStatus">● IDLE</span>
+  <span id="footerIface">Interface: —</span>
+  <span id="footerCount">Packets: 0</span>
+  <span id="footerThreats" style="color:#ff4455">Threats: 0</span>
+  <span id="footerAI" style="color:#ffb340">AI: 0</span>
+  <span id="footerTime">00:00:00</span>
+</footer>
+
+<script src="/static/script.js"></script>
+</body>
+</html>
